@@ -46,7 +46,7 @@
           👩‍🏫 進入老師端
         </button>
       </div>
-      <p id="lobby-pdf-hint" class="text-xs text-center text-slate-400">正在檢查雲端簡報 slides.pdf...</p>
+      <p id="lobby-pdf-hint" class="text-xs text-center text-slate-400">背景載入簡報中（可直接先進入教室）...</p>
     </div>
   </div>
 
@@ -59,7 +59,7 @@
           🟡 連線中...
         </button>
         <span id="room-badge" class="hidden sm:inline-block px-2 py-1 bg-slate-100 text-slate-600 rounded-lg text-xs font-mono font-bold"></span>
-        <span id="page-indicator" class="text-sm font-bold text-slate-700 whitespace-nowrap">第 1 / 31 頁</span>
+        <span id="page-indicator" class="text-sm font-bold text-slate-700 whitespace-nowrap">第 1 / 29 頁</span>
       </div>
 
       <!-- 老師控制按鈕 -->
@@ -88,6 +88,106 @@
         <div id="teacher-link-bar" class="hidden mb-3 z-10"></div>
 
         <canvas id="pdf-canvas" class="rounded-lg shadow-2xl hidden"></canvas>
-        <!-- 無 PDF 時的備用卡片 -->
+        <!-- 無 PDF 或載入中時的備用卡片 -->
         <div id="fallback-slide" class="bg-white rounded-2xl p-6 max-w-lg w-full text-center shadow-xl space-y-3">
           <div class="text-xs font-bold text-emerald-600 tracking-wider">簡報第 <span id="fb-page">1</span> 頁</div>
+          <h2 id="fb-title" class="text-2xl font-extrabold text-slate-800">認識生物：生存的環境</h2>
+          <p id="fb-desc" class="text-sm text-slate-500">簡報載入中，或請看老師大螢幕說明。</p>
+        </div>
+      </div>
+
+      <!-- 右側／下方：學生互動區 或 老師回饋牆 -->
+      <aside id="side-panel" class="hidden lg:w-[400px] xl:w-[440px] w-full max-h-[54vh] lg:max-h-full bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col shrink-0 overflow-hidden z-10">
+        <div id="side-panel-header" class="px-4 py-3 bg-emerald-50 border-b border-emerald-100 flex items-center justify-between shrink-0">
+          <h3 id="side-title" class="font-bold text-emerald-900 text-sm">互動任務</h3>
+          <span id="side-status" class="text-xs text-emerald-700 font-medium"></span>
+        </div>
+        <div id="side-content" class="flex-1 overflow-y-auto p-4 space-y-4"></div>
+      </aside>
+    </main>
+
+    <!-- 老師底部翻頁控制列 -->
+    <footer id="teacher-footer" class="hidden bg-white border-t border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 shrink-0">
+      <button onclick="changePage(-1)" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-sm">◀ 上一頁</button>
+      <div class="flex items-center gap-2">
+        <input id="page-jump" type="number" min="1" max="29" value="1" onchange="goToPage(this.value)" class="w-16 text-center py-1.5 border border-slate-300 rounded-lg text-sm font-bold" />
+        <span class="text-xs text-slate-500">/ <span id="total-pages-label">29</span></span>
+        <button onclick="broadcastState()" class="px-3 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded-lg text-xs font-bold">🔄 強制推播</button>
+      </div>
+      <button onclick="changePage(1)" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-sm">下一頁 ▶</button>
+    </footer>
+  </div>
+
+  <!-- QR Code 彈窗 -->
+  <div id="qr-modal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onclick="if(event.target===this)this.classList.add('hidden')">
+    <div class="bg-white rounded-2xl p-6 max-w-sm w-full text-center space-y-4 shadow-2xl">
+      <h3 class="text-lg font-extrabold text-slate-800">學生掃描加入教室</h3>
+      <div id="qrcode-box" class="flex justify-center p-3 bg-white rounded-xl border border-slate-200"></div>
+      <div class="text-sm text-slate-600">教室代碼：<span id="qr-room-text" class="font-mono font-extrabold text-emerald-600 text-lg"></span></div>
+      <button onclick="document.getElementById('qr-modal').classList.add('hidden')" class="w-full py-2.5 bg-slate-800 text-white rounded-xl font-bold text-sm">關閉</button>
+    </div>
+  </div>
+
+<script>
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+
+  const BROKERS = [
+    { name: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' },
+    { name: 'HiveMQ', url: 'wss://broker.hivemq.com:8884/mqtt' }
+  ];
+  let brokerIdx = 0;
+  let mqttClient = null;
+
+  let role = '';
+  let room = 'BIO101';
+  let studentId = localStorage.getItem('bio_sid') || ('s_' + Math.random().toString(36).slice(2, 8));
+  localStorage.setItem('bio_sid', studentId);
+  let studentName = '';
+
+  let pdfDoc = null;
+  let totalPages = 29;
+  let currentPage = 1;
+  let isLocked = false;
+  let showTeacherPanel = false;
+
+  const VIMEO_URL = 'https://player.vimeo.com/video/965316171';
+  const QUIZ_URL = 'https://wayground.com/activity/admin/quiz/66b5fcc62340b439829d83c9';
+
+  // 第 7 頁水域 vs 陸域標準答案
+  const SORT7_ITEMS = [
+    { name: '水田', ans: '水域' },
+    { name: '高山', ans: '陸域' },
+    { name: '溪流', ans: '水域' },
+    { name: '森林', ans: '陸域' },
+    { name: '潮間帶', ans: '水域' },
+    { name: '草地', ans: '陸域' },
+    { name: '生態池', ans: '水域' },
+    { name: '湖泊', ans: '水域' },
+    { name: '海洋', ans: '水域' }
+  ];
+
+  // 學生端作答資料
+  let myData = {
+    name: '',
+    poll6: [],
+    sort7: {},
+    match10: { 森林: '', 海洋: '', 生態池: '', 溪流: '' },
+    notes: {
+      高山: { tags: [], text: '' },
+      森林: { tags: [], text: '' },
+      生態池: { tags: [], text: '' },
+      溪流: { tags: [], text: '' },
+      海洋: { tags: [], text: '' }
+    },
+    worksheet: { source: '課堂簡報與老師講解', extra: '', submitted: false }
+  };
+
+  let studentsMap = {};
+
+  const SLIDE_META = {
+    1: { title: '認識生物：生存的環境', desc: '課程封面' },
+    5: { title: '影片觀賞：自然界豐富又美麗', desc: '由老師播放影片' },
+    6: { title: '你曾經看過或到過這些自然環境嗎？', desc: '互動投票：勾選你去過的自然環境' },
+    7: { title: '哪些是水域環境？哪些是陸域環境？',
