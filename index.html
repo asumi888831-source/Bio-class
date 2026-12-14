@@ -190,4 +190,551 @@
     1: { title: '認識生物：生存的環境', desc: '課程封面' },
     5: { title: '影片觀賞：自然界豐富又美麗', desc: '由老師播放影片' },
     6: { title: '你曾經看過或到過這些自然環境嗎？', desc: '互動投票：勾選你去過的自然環境' },
-    7: { title: '哪些是水域環境？哪些是陸域環境？',
+    7: { title: '哪些是水域環境？哪些是陸域環境？', desc: '互動分類：點選每個環境是水域還是陸域' },
+    10: { title: '幫生物找個家', desc: '互動配對：把生物配對到適合的環境' },
+    11: { title: '高山環境', desc: '風大且寒冷，海拔 3000 公尺以上' },
+    14: { title: '森林環境', desc: '大型樹木茂密，生物種類豐富' },
+    18: { title: '生態池環境', desc: '水靜止且較淺，陽光可照到水底' },
+    21: { title: '溪流環境', desc: '水流較快，有溪魚、蝦、蟹與苔蘚' },
+    24: { title: '海洋環境', desc: '最大的水域環境，海水有鹽分' },
+    28: { title: '～書寫 Time～ 環境與生物資料表', desc: '檢查學習單是否有未完成的地方，完成後請送出' },
+    29: { title: '測驗時間', desc: '請掃描老師螢幕上的 QR Code 進行測驗' }
+  };
+
+  // 對齊新版 29 頁簡報的五大環境頁碼
+  const ENV_CONFIG = [
+    { key: '高山', type: '陸域', pages: [11, 12, 13], tags: ['栗背林鴝(鳥)', '貂', '玉山圓柏', '玉山箭竹'], hint: '風大寒冷、植物矮小或順風生長' },
+    { key: '森林', type: '陸域', pages: [14, 15, 16], tags: ['五色鳥', '榕樹', '松鼠', '蜥蜴'], hint: '大型樹木提供食物與躲藏處' },
+    { key: '生態池', type: '水域', pages: [18, 19, 20], tags: ['鯉魚', '睡蓮', '龜', '蛙'], hint: '水靜止較淺、龜蛙腳上有蹼' },
+    { key: '溪流', type: '水域', pages: [21, 22, 23], tags: ['苔蘚', '溪魚', '蝦', '蟹'], hint: '淡水流動快、石頭上有苔蘚' },
+    { key: '海洋', type: '水域', pages: [24, 25, 26], tags: ['珊瑚', '小丑魚', '海豚', '海龜'], hint: '最大水域有鹽分、海龜腳呈船槳狀' }
+  ];
+
+  window.addEventListener('DOMContentLoaded', () => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('room')) document.getElementById('input-room').value = params.get('room').toUpperCase();
+    tryAutoLoadPDF();
+  });
+
+  async function tryAutoLoadPDF() {
+    const hint = document.getElementById('lobby-pdf-hint');
+    if (!window.pdfjsLib) {
+      hint.textContent = '💡 已就緒（可直接進入教室）';
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const baseDir = location.pathname.endsWith('/')
+        ? location.pathname
+        : location.pathname.replace(/\/[^/]*$/, '/');
+      const pdfUrl = `${location.origin}${baseDir}slides.pdf`;
+
+      const res = await fetch(pdfUrl, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+
+      const buf = await res.arrayBuffer();
+      pdfDoc = await pdfjsLib.getDocument({ data: buf }).promise;
+      totalPages = pdfDoc.numPages;
+      document.getElementById('total-pages-label').textContent = totalPages;
+      document.getElementById('page-jump').max = totalPages;
+      hint.textContent = `✅ 已載入簡報（共 ${totalPages} 頁）`;
+      hint.className = 'text-xs text-center text-emerald-600 font-bold';
+      if (role) renderPage(currentPage);
+    } catch (err) {
+      clearTimeout(timer);
+      hint.textContent = '💡 可直接進入教室（簡報將於背景或由老師端顯示）';
+      hint.className = 'text-xs text-center text-slate-500';
+    }
+  }
+
+  async function handleManualPDF(e) {
+    const file = e.target.files[0];
+    if (!file || !window.pdfjsLib) return;
+    const buf = await file.arrayBuffer();
+    pdfDoc = await pdfjsLib.getDocument({ data: buf }).promise;
+    totalPages = pdfDoc.numPages;
+    document.getElementById('total-pages-label').textContent = totalPages;
+    document.getElementById('page-jump').max = totalPages;
+    renderPage(currentPage);
+  }
+
+  function enterClassroom(selectedRole) {
+    room = (document.getElementById('input-room').value || 'BIO101').trim().toUpperCase();
+    studentName = document.getElementById('input-name').value.trim();
+    if (selectedRole === 'student' && !studentName) {
+      alert('請先輸入你的姓名或座號喔！');
+      return;
+    }
+    role = selectedRole;
+    myData.name = studentName;
+
+    document.getElementById('lobby').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+    document.getElementById('room-badge').textContent = `教室 ${room}`;
+
+    if (role === 'teacher') {
+      document.getElementById('teacher-toolbar').classList.remove('hidden');
+      document.getElementById('teacher-footer').classList.remove('hidden');
+      window.addEventListener('keydown', (e) => {
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        if (e.key === 'ArrowRight' || e.key === ' ') changePage(1);
+        if (e.key === 'ArrowLeft') changePage(-1);
+      });
+    } else {
+      document.getElementById('student-toolbar').classList.remove('hidden');
+      document.getElementById('student-name-badge').textContent = `🎒 ${studentName}`;
+    }
+
+    connectMQTT();
+    renderPage(currentPage);
+  }
+
+  function connectMQTT() {
+    if (mqttClient) { try { mqttClient.end(true); } catch {} }
+    const b = BROKERS[brokerIdx];
+    setConnBadge('amber', `🟡 連線中 (${b.name})...`);
+
+    mqttClient = mqtt.connect(b.url, {
+      clientId: `bio_${role}_${Math.random().toString(36).slice(2, 8)}`,
+      clean: true,
+      reconnectPeriod: 3000
+    });
+
+    mqttClient.on('connect', () => {
+      setConnBadge('green', `🟢 已同步 (${b.name})`);
+      if (role === 'teacher') {
+        mqttClient.subscribe(`bio_sync/${room}/student/#`);
+        broadcastState();
+      } else {
+        mqttClient.subscribe(`bio_sync/${room}/state`);
+        publishStudentData();
+      }
+    });
+
+    mqttClient.on('error', () => setConnBadge('red', '🔴 連線異常（點此切換）'));
+    mqttClient.on('offline', () => setConnBadge('amber', '🟡 重新連線中...'));
+
+    mqttClient.on('message', (topic, payload) => {
+      try {
+        const msg = JSON.parse(payload.toString());
+        if (role === 'student' && topic === `bio_sync/${room}/state`) {
+          isLocked = !!msg.locked;
+          if (msg.page && msg.page !== currentPage) {
+            currentPage = msg.page;
+            renderPage(currentPage);
+          } else {
+            renderSidePanel();
+          }
+        } else if (role === 'teacher' && topic.startsWith(`bio_sync/${room}/student/`)) {
+          const sid = topic.split('/').pop();
+          studentsMap[sid] = { ...msg, updatedAt: Date.now() };
+          document.getElementById('online-count').textContent = `👥 ${Object.keys(studentsMap).length} 人`;
+          if (showTeacherPanel) renderTeacherDashboard();
+        }
+      } catch {}
+    });
+  }
+
+  function switchBroker() {
+    brokerIdx = (brokerIdx + 1) % BROKERS.length;
+    connectMQTT();
+  }
+
+  function setConnBadge(color, text) {
+    const el = document.getElementById('conn-badge');
+    const styles = {
+      green: 'bg-emerald-100 text-emerald-700',
+      amber: 'bg-amber-100 text-amber-700',
+      red: 'bg-rose-100 text-rose-700'
+    };
+    el.className = `px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer ${styles[color]}`;
+    el.textContent = text;
+  }
+
+  function broadcastState() {
+    if (role !== 'teacher' || !mqttClient || !mqttClient.connected) return;
+    mqttClient.publish(`bio_sync/${room}/state`, JSON.stringify({ page: currentPage, locked: isLocked }), { retain: true });
+  }
+
+  function publishStudentData() {
+    if (role !== 'student' || !mqttClient || !mqttClient.connected) return;
+    mqttClient.publish(`bio_sync/${room}/student/${studentId}`, JSON.stringify(myData), { retain: true });
+  }
+
+  function changePage(delta) {
+    const next = Math.max(1, Math.min(totalPages, currentPage + delta));
+    if (next !== currentPage) {
+      currentPage = next;
+      renderPage(currentPage);
+      broadcastState();
+    }
+  }
+
+  function goToPage(val) {
+    const num = parseInt(val, 10);
+    if (!isNaN(num)) {
+      currentPage = Math.max(1, Math.min(totalPages, num));
+      renderPage(currentPage);
+      broadcastState();
+    }
+  }
+
+  function toggleLock() {
+    isLocked = !isLocked;
+    const btn = document.getElementById('btn-lock');
+    btn.textContent = isLocked ? '🔒 已鎖定作答' : '🔓 開放作答';
+    btn.className = isLocked
+      ? 'px-2.5 py-1.5 bg-rose-100 text-rose-700 rounded-lg text-xs font-bold whitespace-nowrap'
+      : 'px-2.5 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-xs font-bold whitespace-nowrap';
+    broadcastState();
+  }
+
+  function toggleResponsePanel() {
+    showTeacherPanel = !showTeacherPanel;
+    const panel = document.getElementById('side-panel');
+    panel.classList.toggle('hidden', !showTeacherPanel);
+    if (showTeacherPanel) renderTeacherDashboard();
+  }
+
+  // 老師端專用外部連結（第 5 頁影片、第 29 頁小測驗）
+  function renderTeacherLinkBar() {
+    const bar = document.getElementById('teacher-link-bar');
+    if (role !== 'teacher') {
+      bar.classList.add('hidden');
+      return;
+    }
+    if (currentPage === 5) {
+      bar.classList.remove('hidden');
+      bar.innerHTML = `
+        <a href="${VIMEO_URL}" target="_blank" rel="noopener noreferrer"
+          class="inline-flex items-center gap-2 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm rounded-full shadow-lg transition">
+          🎬 開啟教學影片（Vimeo）↗
+        </a>`;
+    } else if (currentPage === 29) {
+      bar.classList.remove('hidden');
+      bar.innerHTML = `
+        <a href="${QUIZ_URL}" target="_blank" rel="noopener noreferrer"
+          class="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-full shadow-lg transition">
+          🚀 開啟 Wayground 測驗（老師端專用）↗
+        </a>`;
+    } else {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+    }
+  }
+
+  async function renderPage(num) {
+    document.getElementById('page-indicator').textContent = `第 ${num} / ${totalPages} 頁`;
+    document.getElementById('page-jump').value = num;
+
+    renderTeacherLinkBar();
+
+    const canvas = document.getElementById('pdf-canvas');
+    const fb = document.getElementById('fallback-slide');
+
+    if (pdfDoc) {
+      canvas.classList.remove('hidden');
+      fb.classList.add('hidden');
+      const page = await pdfDoc.getPage(num);
+      const viewport = page.getViewport({ scale: 1.5 });
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    } else {
+      canvas.classList.add('hidden');
+      fb.classList.remove('hidden');
+      const meta = SLIDE_META[num] || { title: `第 ${num} 頁簡報內容`, desc: '請看老師大螢幕說明' };
+      document.getElementById('fb-page').textContent = num;
+      document.getElementById('fb-title').textContent = meta.title;
+      document.getElementById('fb-desc').textContent = meta.desc;
+    }
+
+    if (role === 'student') renderSidePanel();
+    if (role === 'teacher' && showTeacherPanel) renderTeacherDashboard();
+  }
+
+  function getEnvForPage(p) {
+    return ENV_CONFIG.find(e => e.pages.includes(p));
+  }
+
+  // 學生端互動面板
+  function renderSidePanel() {
+    const panel = document.getElementById('side-panel');
+    const title = document.getElementById('side-title');
+    const status = document.getElementById('side-status');
+    const content = document.getElementById('side-content');
+
+    const env = getEnvForPage(currentPage);
+    status.textContent = isLocked ? '🔒 老師已鎖定作答' : '✏️ 可作答';
+
+    if (currentPage === 6) {
+      panel.classList.remove('hidden');
+      title.textContent = '🗳️ 經驗投票：你去過哪些環境？';
+      const opts = ['水田', '溪流', '潮間帶', '生態池', '湖泊', '海洋', '高山', '森林', '草地'];
+      content.innerHTML = `
+        <p class="text-xs text-slate-500">可複選，點選後自動送出給老師：</p>
+        <div class="grid grid-cols-3 gap-2">
+          ${opts.map(o => `
+            <button ${isLocked ? 'disabled' : ''} onclick="togglePoll6('${o}')"
+              class="py-2.5 px-2 rounded-xl border text-sm font-bold transition ${myData.poll6.includes(o) ? 'chip-active' : 'bg-white border-slate-300 text-slate-700'}">
+              ${o}
+            </button>`).join('')}
+        </div>`;
+    } else if (currentPage === 7) {
+      panel.classList.remove('hidden');
+      const done = Object.keys(myData.sort7).length;
+      title.textContent = `🌊 水域 vs ⛰️ 陸域 分類（${done}/9）`;
+      content.innerHTML = `
+        <p class="text-xs text-slate-500">請幫下面 9 種環境分類，點選後自動回傳給老師：</p>
+        <div class="space-y-2">
+          ${SORT7_ITEMS.map(item => {
+            const val = myData.sort7[item.name] || '';
+            return `
+            <div class="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+              <span class="font-bold text-sm text-slate-800">${item.name}</span>
+              <div class="flex gap-1.5">
+                <button ${isLocked ? 'disabled' : ''} onclick="setSort7('${item.name}','水域')"
+                  class="px-3 py-1.5 rounded-lg border text-xs font-bold transition ${val === '水域' ? 'water-active' : 'bg-white border-slate-300 text-slate-600'}">
+                  💧 水域
+                </button>
+                <button ${isLocked ? 'disabled' : ''} onclick="setSort7('${item.name}','陸域')"
+                  class="px-3 py-1.5 rounded-lg border text-xs font-bold transition ${val === '陸域' ? 'land-active' : 'bg-white border-slate-300 text-slate-600'}">
+                  ⛰️ 陸域
+                </button>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>`;
+    } else if (currentPage === 10) {
+      panel.classList.remove('hidden');
+      title.textContent = '🏠 幫生物找個家（配對題）';
+      const choices = ['睡蓮、鯉魚', '溪魚、淡水蝦', '珊瑚、小丑魚', '松鼠、鳥'];
+      content.innerHTML = ['森林', '海洋', '生態池', '溪流'].map(home => `
+        <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+          <div class="font-bold text-sm text-slate-800">${home}</div>
+          <select ${isLocked ? 'disabled' : ''} onchange="setMatch10('${home}', this.value)" class="w-full p-2 rounded-lg border border-slate-300 text-sm bg-white">
+            <option value="">-- 請選擇對應生物 --</option>
+            ${choices.map(c => `<option value="${c}" ${myData.match10[home] === c ? 'selected' : ''}>${c}</option>`).join('')}
+          </select>
+        </div>`).join('');
+    } else if (env) {
+      panel.classList.remove('hidden');
+      title.textContent = `📝 邊講邊寫：${env.key}（${env.type}）`;
+      const note = myData.notes[env.key];
+      content.innerHTML = `
+        <div class="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
+          💡 關鍵提示：${env.hint}（點選下方生物將自動填入第 28 頁學習單！）
+        </div>
+        <div class="space-y-2">
+          <div class="text-xs font-bold text-slate-600">快速勾選代表生物：</div>
+          <div class="flex flex-wrap gap-2">
+            ${env.tags.map(t => `
+              <button ${isLocked ? 'disabled' : ''} onclick="toggleEnvTag('${env.key}','${t}')"
+                class="px-3 py-1.5 rounded-full border text-xs font-bold transition ${note.tags.includes(t) ? 'chip-active' : 'bg-white border-slate-300 text-slate-700'}">
+                + ${t}
+              </button>`).join('')}
+          </div>
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-bold text-slate-600">補充筆記 / 環境特色：</label>
+          <textarea ${isLocked ? 'disabled' : ''} rows="3" oninput="setEnvText('${env.key}', this.value)"
+            placeholder="例如：玉山箭竹不到30公分..."
+            class="w-full p-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none">${note.text}</textarea>
+        </div>`;
+    } else if (currentPage === 28) {
+      panel.classList.remove('hidden');
+      title.textContent = '📋 環境與生物資料表（統一繳交）';
+      content.innerHTML = `
+        <div class="space-y-2.5">
+          ${ENV_CONFIG.map(e => {
+            const n = myData.notes[e.key];
+            const summary = [...n.tags, n.text].filter(Boolean).join('、') || '（尚未填寫）';
+            return `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <span class="font-bold text-emerald-700">[${e.type}] ${e.key}：</span>
+              <span class="text-slate-700">${summary}</span>
+            </div>`;
+          }).join('')}
+          <div>
+            <label class="text-xs font-bold text-slate-600">資料來源：</label>
+            <input ${isLocked ? 'disabled' : ''} type="text" value="${myData.worksheet.source}" oninput="myData.worksheet.source=this.value;publishStudentData()"
+              class="w-full mt-1 px-3 py-2 rounded-lg border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="text-xs font-bold text-slate-600">我印象最深的生物或心得：</label>
+            <input ${isLocked ? 'disabled' : ''} type="text" value="${myData.worksheet.extra}" oninput="myData.worksheet.extra=this.value;publishStudentData()"
+              placeholder="寫一句今天的心得..." class="w-full mt-1 px-3 py-2 rounded-lg border border-slate-300 text-sm" />
+          </div>
+          <button ${isLocked ? 'disabled' : ''} onclick="submitWorksheet()"
+            class="w-full py-3 rounded-xl font-bold text-white shadow transition ${myData.worksheet.submitted ? 'bg-emerald-700' : 'bg-emerald-600 hover:bg-emerald-700'}">
+            ${myData.worksheet.submitted ? '✅ 已繳交學習單（可再次更新）' : '📤 繳交電子學習單給老師'}
+          </button>
+        </div>`;
+    } else {
+      // 第 29 頁測驗時間及其他一般頁面：學生端不顯示連結與側邊欄
+      panel.classList.add('hidden');
+    }
+  }
+
+  function togglePoll6(opt) {
+    const idx = myData.poll6.indexOf(opt);
+    if (idx >= 0) myData.poll6.splice(idx, 1); else myData.poll6.push(opt);
+    renderSidePanel();
+    publishStudentData();
+  }
+
+  function setSort7(itemName, category) {
+    myData.sort7[itemName] = category;
+    renderSidePanel();
+    publishStudentData();
+  }
+
+  function setMatch10(home, val) {
+    myData.match10[home] = val;
+    publishStudentData();
+  }
+
+  function toggleEnvTag(envKey, tag) {
+    const arr = myData.notes[envKey].tags;
+    const idx = arr.indexOf(tag);
+    if (idx >= 0) arr.splice(idx, 1); else arr.push(tag);
+    renderSidePanel();
+    publishStudentData();
+  }
+
+  function setEnvText(envKey, val) {
+    myData.notes[envKey].text = val;
+    publishStudentData();
+  }
+
+  function submitWorksheet() {
+    myData.worksheet.submitted = true;
+    renderSidePanel();
+    publishStudentData();
+    alert('已成功繳交電子學習單給老師！');
+  }
+
+  // 老師端即時回饋牆
+  function renderTeacherDashboard() {
+    const title = document.getElementById('side-title');
+    const status = document.getElementById('side-status');
+    const content = document.getElementById('side-content');
+    const list = Object.values(studentsMap);
+    status.textContent = `共 ${list.length} 位同學`;
+
+    const env = getEnvForPage(currentPage);
+    if (currentPage === 6) {
+      title.textContent = '📊 第 6 頁經驗投票統計';
+      const opts = ['水田', '溪流', '潮間帶', '生態池', '湖泊', '海洋', '高山', '森林', '草地'];
+      content.innerHTML = opts.map(o => {
+        const count = list.filter(s => (s.poll6 || []).includes(o)).length;
+        const pct = list.length ? Math.round((count / list.length) * 100) : 0;
+        return `<div class="space-y-1">
+          <div class="flex justify-between text-xs font-bold"><span>${o}</span><span>${count} 人 (${pct}%)</span></div>
+          <div class="w-full bg-slate-100 rounded-full h-2.5"><div class="bg-emerald-500 h-2.5 rounded-full" style="width:${pct}%"></div></div>
+        </div>`;
+      }).join('');
+    } else if (currentPage === 7) {
+      title.textContent = '🌊 第 7 頁 水域 vs 陸域 分類統計';
+      const itemStats = SORT7_ITEMS.map(item => {
+        const answered = list.filter(s => s.sort7 && s.sort7[item.name]);
+        const correct = answered.filter(s => s.sort7[item.name] === item.ans).length;
+        const pct = answered.length ? Math.round((correct / answered.length) * 100) : 0;
+        return `<div class="space-y-1">
+          <div class="flex justify-between text-xs font-bold">
+            <span>${item.name} <span class="text-slate-400 font-normal">(${item.ans})</span></span>
+            <span class="${pct < 70 && answered.length ? 'text-rose-600' : 'text-emerald-700'}">答對 ${correct}/${answered.length} (${pct}%)</span>
+          </div>
+          <div class="w-full bg-slate-100 rounded-full h-2"><div class="${item.ans === '水域' ? 'bg-sky-500' : 'bg-emerald-500'} h-2 rounded-full" style="width:${pct}%"></div></div>
+        </div>`;
+      }).join('');
+
+      const studentRows = list.map(s => {
+        let ok = 0;
+        SORT7_ITEMS.forEach(i => { if (s.sort7 && s.sort7[i.name] === i.ans) ok++; });
+        return `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between items-center text-xs">
+          <span class="font-bold">${s.name}</span>
+          <span class="px-2 py-0.5 rounded-full font-bold ${ok === 9 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">答對 ${ok} / 9</span>
+        </div>`;
+      }).join('');
+
+      content.innerHTML = `
+        <div class="space-y-2">${itemStats}</div>
+        <div class="pt-2 border-t border-slate-200 space-y-1.5">
+          <div class="text-xs font-bold text-slate-500">各同學作答結果</div>
+          ${studentRows || '<p class="text-xs text-slate-400 text-center py-3">等待學生分類中...</p>'}
+        </div>`;
+    } else if (currentPage === 10) {
+      title.textContent = '🏠 第 10 頁幫生物找個家配對狀況';
+      const ans = { 森林: '松鼠、鳥', 海洋: '珊瑚、小丑魚', 生態池: '睡蓮、鯉魚', 溪流: '溪魚、淡水蝦' };
+      content.innerHTML = list.length ? list.map(s => {
+        let ok = 0;
+        Object.keys(ans).forEach(k => { if (s.match10 && s.match10[k] === ans[k]) ok++; });
+        return `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex justify-between items-center text-sm">
+          <span class="font-bold">${s.name}</span>
+          <span class="px-2 py-0.5 rounded-full text-xs font-bold ${ok === 4 ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">答對 ${ok} / 4</span>
+        </div>`;
+      }).join('') : '<p class="text-xs text-slate-400 text-center py-6">等待學生作答中...</p>';
+    } else if (env) {
+      title.textContent = `📝 ${env.key} 邊講邊寫筆記牆`;
+      content.innerHTML = list.length ? list.map(s => {
+        const n = (s.notes && s.notes[env.key]) || { tags: [], text: '' };
+        const txt = [...(n.tags || []), n.text].filter(Boolean).join('、') || '（填寫中...）';
+        return `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+          <div class="font-bold text-xs text-emerald-700">${s.name}</div>
+          <div class="text-sm text-slate-700">${txt}</div>
+        </div>`;
+      }).join('') : '<p class="text-xs text-slate-400 text-center py-6">等待學生筆記回傳...</p>';
+    } else {
+      title.textContent = '📋 全班學習單繳交總覽（第 28 頁）';
+      const submittedCount = list.filter(s => s.worksheet && s.worksheet.submitted).length;
+      content.innerHTML = `
+        <div class="flex items-center justify-between bg-emerald-50 p-3 rounded-xl">
+          <span class="text-xs font-bold text-emerald-800">已繳交：${submittedCount} / ${list.length} 人</span>
+          <button onclick="exportCSV()" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">⬇️ 匯出 CSV</button>
+        </div>
+        <div class="space-y-2">
+          ${list.map(s => `
+            <div class="p-3 rounded-xl border ${s.worksheet?.submitted ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 bg-white'} space-y-1 text-xs">
+              <div class="flex justify-between font-bold">
+                <span>${s.name}</span>
+                <span>${s.worksheet?.submitted ? '✅ 已繳交' : '⏳ 填寫中'}</span>
+              </div>
+              <div class="text-slate-600">心得：${s.worksheet?.extra || '—'}</div>
+            </div>`).join('') || '<p class="text-xs text-slate-400 text-center py-6">尚無學生連線</p>'}
+        </div>`;
+    }
+  }
+
+  function showQRModal() {
+    const box = document.getElementById('qrcode-box');
+    box.innerHTML = '';
+    const baseDir = location.pathname.endsWith('/')
+      ? location.pathname
+      : location.pathname.replace(/\/[^/]*$/, '/');
+    const url = `${location.origin}${baseDir}?room=${encodeURIComponent(room)}`;
+    new QRCode(box, { text: url, width: 200, height: 200 });
+    document.getElementById('qr-room-text').textContent = room;
+    document.getElementById('qr-modal').classList.remove('hidden');
+  }
+
+  function exportCSV() {
+    const list = Object.values(studentsMap);
+    const headers = ['姓名', '已繳交', '高山', '森林', '生態池', '溪流', '海洋', '資料來源', '心得'];
+    const rows = list.map(s => [
+      s.name,
+      s.worksheet?.submitted ? '是' : '否',
+      ...ENV_CONFIG.map(e => [...(s.notes?.[e.key]?.tags || []), s.notes?.[e.key]?.text || ''].filter(Boolean).join('、')),
+      s.worksheet?.source || '',
+      s.worksheet?.extra || ''
+    ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
+    const blob = new Blob(['\uFEFF' + headers.join(',') + '\n' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `環境與生物學習單_${room}.csv`;
+    a.click();
+  }
+</script>
+</body>
+</html>
